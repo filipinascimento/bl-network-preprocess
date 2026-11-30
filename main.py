@@ -12,14 +12,17 @@ from tqdm import tqdm
 import igraph as ig
 import jgf
 
-def isFloat(value):
-	if(value is None):
-		return False
+def optional_number(value, name):
+	if value is None or (isinstance(value, str) and value.strip().lower() in ("", "none")):
+		return None
 	try:
-		numericValue = float(value)
-		return np.isfinite(numericValue)
-	except ValueError:
-		return False
+		number = float(value)
+	except (ValueError, TypeError):
+		raise ValueError(f"{name} must be a finite number or omitted") from None
+	if not np.isfinite(number):
+		raise ValueError(f"{name} must be a finite number or omitted")
+	return number
+
 
 configFilename = "config.json"
 argCount = len(sys.argv)
@@ -83,21 +86,11 @@ if(selectionTransform is None):
 
 
 
-useThreshold = False
-threshold = 0.0
-if("threshold" in config and isFloat(config["threshold"])):
-	useThreshold=True
-	threshold = float(config["threshold"])
-
-usePercentile = False
-percentile = 0.0
-if("percentile" in config and isFloat(config["percentile"])):
-	usePercentile=True
-	percentile = float(config["percentile"])
-
-	strictPercentile = False
-	if("strict-percentile" in config and config["strict-percentile"] is not None):
-		strictPercentile = config["strict-percentile"]
+threshold = optional_number(config.get("threshold"), "threshold")
+percentile = optional_number(config.get("percentile"), "percentile")
+if percentile is not None and not 0 <= percentile <= 1:
+	raise ValueError("percentile must be a fraction between 0 and 1 (e.g. 0.20)")
+strictPercentile = bool(config.get("strict-percentile", False))
 
 
 retainWeights = False
@@ -141,28 +134,29 @@ for network in networks:
 			selectionWeights = np.array(network.es["weight"])
 		
 
-		if(not keepZeroWeight):
-			edgesSelection = (weights!=0)+(selectionWeights!=0)
+		if not keepZeroWeight:
+			edgesSelection = (weights != 0) | (selectionWeights != 0)
 		else:
-			edgesSelection = np.ones(originalEdgeCount,dtype=np.bool)
+			edgesSelection = np.ones(originalEdgeCount, dtype=bool)
 
-		
-		if(useThreshold):
-			edgesSelection *= (selectionWeights>=threshold)
-		
-		remainingEdgesCount = np.sum(edgesSelection)
+		if threshold is not None:
+			edgesSelection &= selectionWeights >= threshold
 
-		if(usePercentile and remainingEdgesCount>0):
-				if(strictPercentile):
-						sortedIndices = sorted(np.arange(originalEdgeCount), key=lambda i: selectionWeights[i],reverse=True)
-						topIndices = sortedIndices[int(round((1.0-percentile)*remainingEdgesCount)):]
-						edgesPercentileSelection = np.zeros(originalEdgeCount,dtype=np.bool)
-						edgesPercentileSelection[topIndices] = True
-						edgesSelection *= edgesPercentileSelection
-				else:
-					quantileThreshold = np.quantile(selectionWeights[edgesSelection],1.0-percentile)
-					edgesSelection *= (selectionWeights>=quantileThreshold)
-		
+		if percentile == 0:
+			edgesSelection[:] = False
+		elif percentile is not None and percentile < 1 and np.any(edgesSelection):
+			eligible = np.flatnonzero(edgesSelection)
+			if strictPercentile:
+				# Sorting only eligible edges prevents a filtered edge from taking a slot.
+				# Python's stable sort breaks ties by the original edge order.
+				ranked = sorted(eligible, key=lambda i: selectionWeights[i], reverse=True)
+				selected = ranked[:int(round(percentile * len(eligible)))]
+				edgesSelection[:] = False
+				edgesSelection[selected] = True
+			else:
+				cutoff = np.quantile(selectionWeights[eligible], 1.0 - percentile)
+				edgesSelection &= selectionWeights >= cutoff
+
 		edgesToBeRemoved = np.where(~edgesSelection)[0]
 
 		# layer

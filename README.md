@@ -75,3 +75,20 @@ This App only requires [singularity](https://www.sylabs.io/singularity/) to run.
 ./main.py config.json
 ```
 
+
+
+### Filtering options
+
+Set `threshold` to a number or omit it. Set `percentile` to a fraction
+between 0 and 1: `0.20` keeps the highest-weighted 20% of the edges still
+eligible after zero-weight filtering and thresholding. At the default
+`strict-percentile: false`, the cutoff is a quantile and ties can keep more
+edges. Set `strict-percentile: true` to retain the rounded edge count, breaking
+ties in input edge order. A fraction of 0 keeps no eligible edges; 1 keeps
+all of them. Filtering is applied to weighted graphs only.
+
+Use `selection-transform` to set the weights used for thresholding and ranking
+independently of the output transformation. With `transform: "layered"`, the
+output places edges in positive and negative layers and stores their absolute
+weights if `retain-weights` is enabled. If you omit `transform` locally, the
+weights are not transformed.
